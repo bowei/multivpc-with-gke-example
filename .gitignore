@@ -1,0 +1,5 @@
+bin/
+*.db
+*.test
+coverage.out
+.vpc-span-active-slot

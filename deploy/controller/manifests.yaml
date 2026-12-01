@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vpc-span-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vpc-span-controller
+  namespace: vpc-span-system
+  annotations:
+    # Bind via Workload Identity to a GSA with:
+    # - compute.instances.get, compute.instances.updateNetworkInterface, compute.zoneOperations.get (cluster project)
+    # - compute.subnetworks.use, compute.subnetworks.get (target VPC project)
+    iam.gke.io/gcp-service-account: vpc-span-controller@PROJECT_ID.iam.gserviceaccount.com
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vpc-span-controller
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "configmaps"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["deviceclasses", "resourceclaims", "resourceslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["vpc-span.gke.io"]
+    resources: ["dynamicnicattachments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["vpc-span.gke.io"]
+    resources: ["dynamicnicattachments/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vpc-span-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vpc-span-controller
+subjects:
+  - kind: ServiceAccount
+    name: vpc-span-controller
+    namespace: vpc-span-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vpc-span-controller
+  namespace: vpc-span-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vpc-span-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vpc-span-controller
+    spec:
+      serviceAccountName: vpc-span-controller
+      containers:
+        - name: controller
+          image: gcr.io/PROJECT_ID/vpc-span-controller:latest
+          args:
+            - --leader-elect=true
+            - --max-dynamic-nics-per-node=10
+            - --default-idle-timeout=120s
+            - --dataplane-v2-mode=auto
+            - --secondary-parent-nic=nic1
+            - --tcx-fallback=false
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

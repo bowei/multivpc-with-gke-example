@@ -1,0 +1,117 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vpc-span-node-agent
+  namespace: vpc-span-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vpc-span-node-agent
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["deviceclasses", "resourceclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceslices"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["vpc-span.gke.io"]
+    resources: ["dynamicnicattachments"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vpc-span-node-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vpc-span-node-agent
+subjects:
+  - kind: ServiceAccount
+    name: vpc-span-node-agent
+    namespace: vpc-span-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vpc-span-node-agent
+  namespace: vpc-span-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vpc-span-node-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vpc-span-node-agent
+    spec:
+      serviceAccountName: vpc-span-node-agent
+      hostNetwork: true
+      hostPID: true
+      containers:
+        - name: node-agent
+          image: gcr.io/PROJECT_ID/vpc-span-node-agent:latest
+          args:
+            - --node-name=$(NODE_NAME)
+            - --state-db=/var/lib/vpc-span/state.db
+            - --nri-socket=/var/run/nri/nri.sock
+            - --tcx-vlan-bypass=off
+            - --bpf-pin-dir=/sys/fs/bpf/vpc-span
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: plugins-registry
+              mountPath: /var/lib/kubelet/plugins_registry
+            - name: plugins
+              mountPath: /var/lib/kubelet/plugins
+            - name: nri-socket
+              mountPath: /var/run/nri
+            - name: netns
+              mountPath: /var/run/netns
+              mountPropagation: HostToContainer
+            - name: bpffs
+              mountPath: /sys/fs/bpf
+              mountPropagation: HostToContainer
+            - name: state
+              mountPath: /var/lib/vpc-span
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: plugins-registry
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: DirectoryOrCreate
+        - name: plugins
+          hostPath:
+            path: /var/lib/kubelet/plugins
+            type: DirectoryOrCreate
+        - name: nri-socket
+          hostPath:
+            path: /var/run/nri
+            type: DirectoryOrCreate
+        - name: netns
+          hostPath:
+            path: /var/run/netns
+            type: DirectoryOrCreate
+        - name: bpffs
+          hostPath:
+            path: /sys/fs/bpf
+            type: DirectoryOrCreate
+        - name: state
+          hostPath:
+            path: /var/lib/vpc-span
+            type: DirectoryOrCreate

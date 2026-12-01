@@ -1,0 +1,64 @@
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata:
+  name: vpc-b-subnet-1
+spec:
+  selectors:
+    - cel:
+        expression: >-
+          device.driver == "vpc-span.gke.io" &&
+          device.attributes["vpc-span.gke.io"].project == "PROJECT_B" &&
+          device.attributes["vpc-span.gke.io"].region == "us-central1" &&
+          device.attributes["vpc-span.gke.io"].subnetwork == "subnet-1"
+  config:
+    - opaque:
+        driver: vpc-span.gke.io
+        parameters:
+          apiVersion: vpc-span.gke.io/v1alpha1
+          kind: VPCAttachmentConfig
+          subnetwork: projects/PROJECT_B/regions/us-central1/subnetworks/subnet-1
+          aliasPrefixLength: 27
+          interfaceName: net1
+          ipvlanMode: l2
+          routes:
+            - dst: 10.200.0.0/16
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: vpc-b-nic
+  namespace: default
+spec:
+  spec:
+    devices:
+      requests:
+        - name: nic
+          exactly:
+            deviceClassName: vpc-b-subnet-1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vpc-b-demo
+  namespace: default
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: vpc-b-demo
+  template:
+    metadata:
+      labels:
+        app: vpc-b-demo
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "ip addr && ip route && sleep 3600"]
+          resources:
+            claims:
+              - name: vpc-b
+                request: nic
+      resourceClaims:
+        - name: vpc-b
+          resourceClaimTemplateName: vpc-b-nic
